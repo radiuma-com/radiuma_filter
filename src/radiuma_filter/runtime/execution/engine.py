@@ -147,7 +147,8 @@ class _ExecutionSession:
         *,
         execution_id: ExecutionId,
         plan: ExecutionPlan,
-        inputs: object | Iterable[object],
+        inputs: np.ndarray | Iterable[np.ndarray],
+        spacing: tuple[float, ...] | None,
         registry: ExtensionRegistry,
         resolver: InputResolver,
         journal: LogJournal,
@@ -157,6 +158,7 @@ class _ExecutionSession:
         self.execution_id = execution_id
         self.plan = plan
         self.inputs = inputs
+        self.spacing = spacing
         self.registry = registry
         self.resolver = resolver
         self.journal = journal
@@ -339,7 +341,7 @@ class _ExecutionSession:
 
         self._progress.loading(key=logical.key)
         try:
-            image = self.resolver.load(logical)
+            image = self.resolver.load(logical, spacing=self.spacing)
         except BaseException as exc:
             error = ExecutionError(
                 stage=ErrorStage.LOAD,
@@ -742,7 +744,7 @@ class ExecutionEngine:
         emit: Callable[[ExecutionEvent], None],
     ) -> None:
         self._registry = ExtensionRegistry()
-        self._resolver = InputResolver(self._registry)
+        self._resolver = InputResolver()
         self._planner = ExecutionPlanner()
         self._journal = journal
         self._emit = emit
@@ -755,7 +757,8 @@ class ExecutionEngine:
         execution_id: ExecutionId,
         executable: FilterComponent,
         *,
-        inputs: object | Iterable[object],
+        inputs: np.ndarray | Iterable[np.ndarray],
+        spacing: tuple[float, ...] | None,
         options: ExecutionOptions,
         on_close: Callable[[], None] | None = None,
     ) -> ExecutionResult:
@@ -769,6 +772,7 @@ class ExecutionEngine:
             execution_id=execution_id,
             plan=plan,
             inputs=inputs,
+            spacing=spacing,
             registry=self._registry,
             resolver=self._resolver,
             journal=self._journal,
@@ -861,7 +865,8 @@ class _RuntimeManager:
         self,
         executable: FilterComponent,
         *,
-        inputs: object | Iterable[object],
+        inputs: np.ndarray | Iterable[np.ndarray],
+        spacing: tuple[float, ...] | None,
         options: ExecutionOptions | None,
         observers: ExecutionObserver | Iterable[ExecutionObserver] | None,
     ) -> ExecutionResult:
@@ -883,6 +888,7 @@ class _RuntimeManager:
                 execution_id,
                 executable,
                 inputs=inputs,
+                spacing=spacing,
                 options=resolved_options,
                 on_close=lambda: self._release_execution(key),
             )

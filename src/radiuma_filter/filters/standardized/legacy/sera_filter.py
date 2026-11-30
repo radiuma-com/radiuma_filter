@@ -1,33 +1,20 @@
 # import requests
-import concurrent.futures
 import pywt
 # import cv2
 # from math import *
 from random import randint
 # from random import *
 import time
-from PIL import Image
-from sklearn.decomposition import PCA
-import nrrd
-import SimpleITK as sitk
-# import pydicom as dicom
-import os
 import numpy as np
-import nibabel as nib
-import shutil
 from scipy import ndimage
-from scipy.io import savemat, loadmat
 import pandas as pd
 import subprocess
 import threading
 import sys
 from datetime import datetime
 import traceback
-import pydicom
 import socketserver
 import datetime
-from .sera_readwrite import readimage, convert_modalities, similar
-import psutil
 from scipy.special import factorial
 import scipy.fft as fft
 from scipy.ndimage import convolve, gaussian_filter, gaussian_laplace, uniform_filter, convolve1d, laplace
@@ -682,60 +669,6 @@ def mean_filter(data, by_slice, BoundaryCondition, FilterSize):
     return voxel_grid
 
 
-def mean_filter_folder(sourcefolder, by_slice, BoundaryCondition, FilterSize, destfolder):
-    Filtered_data = os.listdir(sourcefolder)
-    fixed = [i for i in Filtered_data if (
-            i.endswith(".nrrd") | i.endswith(".dcm") | i.endswith(".dicom") | i.endswith(".nii") | i.endswith(
-        ".nii.gz"))]
-
-    Num_worker = int(psutil.virtual_memory()[1] / pow(10, 9) / 2)
-    if Num_worker == 0:
-        Num_worker = 1
-
-    with concurrent.futures.ThreadPoolExecutor(max_workers=Num_worker) as executor:
-        futures = []
-        for co in fixed:
-            Fixed_fullpath = os.path.join(sourcefolder, co)
-            fixed_img = readimage(Fixed_fullpath)
-            try:
-                if isinstance(fixed_img[0], np.ndarray):
-                    if len(fixed_img[0].shape) == 3:
-                        futures.append(executor.submit(mean_filter_folder_Thread,
-                                                       fixed_img, by_slice, BoundaryCondition, FilterSize, destfolder
-                                                       ))
-
-                    else:
-                        raise ('Images must be 3D.')
-                else:
-                    raise ('You must use an approprate type of input.')
-            except Exception as e:
-                raise ('Out of Memory or the parameters of filtering tool should be selected properly:', e)
-    executor.shutdown(wait=True)
-
-    return ""
-
-
-def mean_filter_folder_Thread(img, by_slice, BoundaryCondition, FilterSize, destfolder):
-    # filter_size = FilterSize
-    # filter_kernel = np.ones(filter_size, dtype=np.float32) / filter_size
-
-    # if by_slice:
-    #     filter_set = SeparableFilterSet(filter_x=filter_kernel, filter_y=filter_kernel)
-    # else:
-    #     filter_set = SeparableFilterSet(filter_x=filter_kernel, filter_y=filter_kernel, filter_z=filter_kernel)
-
-    # voxel_grid = filter_set.convolve(voxel_grid=img[0],mode=BoundaryCondition)
-
-    voxel_grid = mean_filter(img[0], by_slice, BoundaryCondition, FilterSize)
-
-    if (img[2] == "Dicom"):
-        img[2] = "SDicom"
-
-    convert_modalities(voxel_grid, img[1], img[2], img[2], destfolder, img[3], createfolder='False')
-
-    return ''
-
-
 def RunLoGFilter(data, spacing,
                  sigma,
                  img_average,
@@ -870,54 +803,6 @@ def log_filter(img, by_slice, BoundaryCondition, img_average, riesz_steered, sig
     return voxel_grid
 
 
-def log_filter_folder(sourcefolder, by_slice, BoundaryCondition, CalculateAverage, Riesz_Steered, Sigma, SigmaTruncate,
-                      Riesz, destfolder):
-    Filtered_data = os.listdir(sourcefolder)
-    fixed = [i for i in Filtered_data if (
-            i.endswith(".nrrd") | i.endswith(".dcm") | i.endswith(".dicom") | i.endswith(".nii") | i.endswith(
-        ".nii.gz"))]
-
-    Num_worker = int(psutil.virtual_memory()[1] / pow(10, 9) / 2)
-    if Num_worker == 0:
-        Num_worker = 1
-
-    with concurrent.futures.ThreadPoolExecutor(max_workers=Num_worker) as executor:
-        futures = []
-        for co in fixed:
-            Fixed_fullpath = os.path.join(sourcefolder, co)
-            fixed_img = readimage(Fixed_fullpath)
-            try:
-                if isinstance(fixed_img[0], np.ndarray):
-                    if len(fixed_img[0].shape) == 3:
-                        futures.append(executor.submit(log_filter_folder_Thread,
-                                                       fixed_img, by_slice, BoundaryCondition,
-                                                       CalculateAverage, Riesz_Steered, Sigma, SigmaTruncate, Riesz,
-                                                       destfolder
-                                                       ))
-
-                    else:
-                        raise ('Images must be 3D.')
-                else:
-                    raise ('You must use an approprate type of input.')
-            except Exception as e:
-                raise ('Out of Memory or the parameters of filtering tool should be selected properly:', e)
-    executor.shutdown(wait=True)
-
-    return ""
-
-
-def log_filter_folder_Thread(img, by_slice, BoundaryCondition, img_average, riesz_steered, sigma, sigma_cutoff, riesz,
-                             destfolder):
-    voxel_grid = log_filter(img, by_slice, BoundaryCondition, img_average, riesz_steered, sigma, sigma_cutoff, riesz)
-
-    if (img[2] == "Dicom"):
-        img[2] = "SDicom"
-
-    convert_modalities(voxel_grid, img[1], img[2], img[2], destfolder, img[3], createfolder='False')
-
-    return ''
-
-
 def get_filter_set(kernels, kernel_normalise):
     # Deparse kernels to a list
     kernel_list = [kernels[ii:ii + 2] for ii in range(0, len(kernels), 2)]
@@ -1034,54 +919,6 @@ def Laws_filter(img, by_slice, BoundaryCondition, Kernel, pooling_method, cal_en
                                             )
 
     return img_voxel_grid
-
-
-def Laws_filter_folder(sourcefolder, by_slice, BoundaryCondition, Kernel, pooling_method, cal_energy, rotation_inver,
-                       delta, destfolder):
-    Filtered_data = os.listdir(sourcefolder)
-    fixed = [i for i in Filtered_data if (
-            i.endswith(".nrrd") | i.endswith(".dcm") | i.endswith(".dicom") | i.endswith(".nii") | i.endswith(
-        ".nii.gz"))]
-
-    Num_worker = int(psutil.virtual_memory()[1] / pow(10, 9) / 2)
-    if Num_worker == 0:
-        Num_worker = 1
-
-    with concurrent.futures.ThreadPoolExecutor(max_workers=Num_worker) as executor:
-        futures = []
-        for co in fixed:
-            Fixed_fullpath = os.path.join(sourcefolder, co)
-            fixed_img = readimage(Fixed_fullpath)
-            try:
-                if isinstance(fixed_img[0], np.ndarray):
-                    if len(fixed_img[0].shape) == 3:
-                        futures.append(executor.submit(Laws_filter_folder_Thread,
-                                                       fixed_img, by_slice, BoundaryCondition, Kernel, pooling_method,
-                                                       cal_energy, rotation_inver, delta, destfolder
-                                                       ))
-
-                    else:
-                        raise ('Images must be 3D.')
-                else:
-                    raise ('You must use an approprate type of input.')
-            except Exception as e:
-                raise ('Out of Memory or the parameters of filtering tool should be selected properly:', e)
-    executor.shutdown(wait=True)
-
-    return ""
-
-
-def Laws_filter_folder_Thread(img, by_slice, BoundaryCondition, Kernel, pooling_method, cal_energy, rotation_inver,
-                              delta, destfolder):
-    voxel_grid = Laws_filter(img, by_slice, BoundaryCondition, Kernel, pooling_method, cal_energy, rotation_inver,
-                             delta)
-
-    if (img[2] == "Dicom"):
-        img[2] = "SDicom"
-
-    convert_modalities(voxel_grid, img[1], img[2], img[2], destfolder, img[3], createfolder='False')
-
-    return ''
 
 
 def Gabortransform_grid(voxel_grid: np.ndarray,
@@ -1508,54 +1345,3 @@ def Wavelet_filter(img, by_slice, mode, filter_config, pooling_method, wavelet_f
                                                decomposition_level=decomposition_level)
 
         return img_wavelet_grid
-
-
-def Wavelet_filter_folder(sourcefolder, by_slice, mode, filter_config, pooling_method, wavelet_family, riesz_steered,
-                          rot_invariance, decomposition_level, filter_size, riesz, wavelet_type, destfolder):
-    Filtered_data = os.listdir(sourcefolder)
-    fixed = [i for i in Filtered_data if (
-            i.endswith(".nrrd") | i.endswith(".dcm") | i.endswith(".dicom") | i.endswith(".nii") | i.endswith(
-        ".nii.gz"))]
-
-    Num_worker = int(psutil.virtual_memory()[1] / pow(10, 9) / 2)
-    if Num_worker == 0:
-        Num_worker = 1
-
-    with concurrent.futures.ThreadPoolExecutor(max_workers=Num_worker) as executor:
-        futures = []
-        for co in fixed:
-            Fixed_fullpath = os.path.join(sourcefolder, co)
-            fixed_img = readimage(Fixed_fullpath)
-            try:
-                if isinstance(fixed_img[0], np.ndarray):
-                    if len(fixed_img[0].shape) == 3:
-                        futures.append(executor.submit(Wavelet_filter_folder_Thread,
-                                                       fixed_img,
-                                                       by_slice, mode, filter_config, pooling_method, wavelet_family,
-                                                       riesz_steered, rot_invariance, decomposition_level, filter_size,
-                                                       riesz, wavelet_type
-                                                       , destfolder
-                                                       ))
-
-                    else:
-                        raise ('Images must be 3D.')
-                else:
-                    raise ('You must use an approprate type of input.')
-            except Exception as e:
-                raise ('Out of Memory or the parameters of filtering tool should be selected properly:', e)
-    executor.shutdown(wait=True)
-
-    return ""
-
-
-def Wavelet_filter_folder_Thread(img, by_slice, mode, filter_config, pooling_method, wavelet_family, riesz_steered,
-                                 rot_invariance, decomposition_level, filter_size, riesz, wavelet_type, destfolder):
-    voxel_grid = Wavelet_filter(img, by_slice, mode, filter_config, pooling_method, wavelet_family, riesz_steered,
-                                rot_invariance, decomposition_level, filter_size, riesz, wavelet_type)
-
-    if (img[2] == "Dicom"):
-        img[2] = "SDicom"
-
-    convert_modalities(voxel_grid, img[1], img[2], img[2], destfolder, img[3], createfolder='False')
-
-    return ''

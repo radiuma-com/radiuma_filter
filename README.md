@@ -9,7 +9,7 @@
 **GitHub:** [Link](https://github.com/radiuma-com/radiuma_filter)
 
 **Code Overview:** `radiuma_filter` is a Python image-filtering library for
-NumPy arrays and supported image files. It provides reusable filter objects,
+NumPy arrays. It provides reusable filter objects,
 sequential and independent filter pipelines, and a consistent
 `execute(inputs=...)` interface. Filtered results are returned as NumPy arrays.
 
@@ -33,7 +33,7 @@ configured with `ExecutionOptions`.
   - [Standalone Script](#standalone-script)
   - [Embedded Library](#embedded-library)
   - [Individual Filters](#individual-filters)
-  - [File Inputs](#file-inputs)
+  - [NumPy Array Inputs](#numpy-array-inputs)
   - [Filter Pipelines and Execution Options](#filter-pipelines-and-execution-options)
 - [🧩 Filters and Parameters](#-filters-and-parameters)
   - [Not Standardized Filters](#not-standardized-filters)
@@ -75,8 +75,6 @@ Content will be added here at a later stage.
 
 - **NumPy in, NumPy out:** Pass an in-memory numeric image array and retrieve
   the filtered image as a NumPy array.
-- **Image-file input:** Load supported image files or directories through the
-  same `execute(inputs=...)` interface.
 - **Ten built-in filters:** Includes smoothing, denoising, edge detection,
   texture, and wavelet filters.
 - **Composable workflows:** Run filters sequentially or independently on the
@@ -113,7 +111,7 @@ the library API provides the reusable filter classes and pipeline objects.
 
 The example script [`examples/run_all_filters.py`](examples/run_all_filters.py)
 shows standalone usage for one filter, multiple filters, sequential pipelines,
-and independent pipelines. Update the example image paths, then run:
+and independent pipelines with generated NumPy arrays. Run:
 
 ```bash
 python examples/run_all_filters.py
@@ -145,53 +143,34 @@ for output in result.output():
     print(filtered_image.shape, filtered_image.dtype)
 ```
 
-### File Inputs
+### NumPy Array Inputs
 
-Pass a file path as a string or `pathlib.Path` through the same `inputs`
-argument. The image is loaded, filtered, and returned as a NumPy array; the
-library does not automatically write a filtered image file.
+Load images in your application with the library of your choice, convert them
+to NumPy arrays, and pass those arrays to `execute()`. This library does not
+read image files or write filtered images to disk.
 
 ```python
-from pathlib import Path
+import numpy as np
 from radiuma_filter import GaussianFilter
 
-image_path = Path("data/brain.nii.gz")
+# `image` is loaded and converted to a NumPy array by your application.
 gaussian = GaussianFilter(sigma=1.5)
-result = gaussian.execute(inputs=image_path)
+result = gaussian.execute(inputs=image, spacing=(1.0, 1.0, 1.0))
 
 for output in result.output():
-    filtered_image = output[gaussian]
-    print(output.key, filtered_image.shape, filtered_image.dtype)
+    filtered_image: np.ndarray = output[gaussian]
+    print(filtered_image.shape, filtered_image.dtype)
 ```
 
-Built-in file readers support:
-
-| Input type     | Supported formats                                                          |
-| -------------- | -------------------------------------------------------------------------- |
-| NumPy          | `.npy`                                                                   |
-| Raster images  | `.png`, `.jpg`, `.jpeg`, `.tif`, `.tiff`, `.bmp`               |
-| Medical images | `.nii`, `.nii.gz`, `.nrrd`, `.mha`, `.mhd`, `.dcm`, `.dicom` |
-
-Medical files without a recognized extension may also be read when SimpleITK
-can identify the format. Scalar images are supported; RGB/RGBA raster images
-are rejected rather than implicitly converted to grayscale. The loaded image
-must meet the dimensionality and data requirements of the selected filter.
-
-You can also pass a directory. It is searched recursively for supported image
-files and DICOM series; each discovered image or series is processed as a
-separate input. For several explicit images, pass an ordered flat collection
-of paths:
+For several images, pass an ordered flat collection of arrays:
 
 ```python
-image_paths = [
-    Path("data/subject-01.nii.gz"),
-    Path("data/subject-02.nii.gz"),
-]
-result = gaussian.execute(inputs=image_paths)
+images = [first_image, second_image]
+result = gaussian.execute(inputs=images)
 
 for output in result.output():
     filtered_image = output[gaussian]
-    print(output.key, filtered_image.shape)
+    print(filtered_image.shape)
 ```
 
 ## 🧩 Filters and Parameters
@@ -381,7 +360,7 @@ LoGFilter(
 | `BoundaryCondition` | Padding mode used at image boundaries (for example, `"reflect"`).                                                                                         |
 | `img_average`       | Legacy compatibility option passed through by the wrapper; it currently does not alter the numerical calculation.                                           |
 | `riesz_steered`     | Legacy Riesz steering flag; it is passed through but does not currently change the numerical calculation.                                                   |
-| `sigma`             | Gaussian scale for the LoG kernel. For NumPy arrays without supplied spatial metadata, the scale is in array-sample units.                                  |
+| `sigma`             | Gaussian scale for the LoG kernel. The scale is in array-sample units unless voxel spacing is supplied to `execute()`.                                  |
 | `sigma_cutoff`      | Truncation multiplier that controls the kernel extent relative to `sigma`.                                                                                |
 | `riesz`             | Optional Riesz transform order(s); `None` disables the transform. When a nonzero order activates it, the order list must match the filter dimensionality. |
 
@@ -439,8 +418,8 @@ GaborFilter(
 | `response`          | Which component of the complex Gabor response to return; `"modulus"` returns response magnitude.                         |
 | `rotation_inver`    | If `True`, include rotated filter orientations in the pooled response.                                                   |
 | `gamma`             | Aspect ratio of the Gaussian envelope; controls its shape along the transverse axis.                                       |
-| `lambdaa`           | Wavelength of the sinusoidal component.                                                                                    |
-| `sigma`             | Standard deviation of the Gaussian envelope.                                                                               |
+| `lambdaa`           | Wavelength of the sinusoidal component, in array-sample units unless spacing is supplied to `execute()`.                   |
+| `sigma`             | Standard deviation of the Gaussian envelope, in array-sample units unless spacing is supplied to `execute()`.              |
 | `step`              | Orientation increment in units of π. `0` uses only `theta_initial`; a positive value samples additional orientations. |
 | `theta_initial`     | Starting orientation in units of π.                                                                                       |
 | `SigmaTruncate`     | Optional envelope truncation distance in multiples of `sigma`; `None` uses an image-sized filter.                      |
@@ -544,19 +523,27 @@ with that input and `result.errors` for the execution's collected errors.
 
 ## 📐 Supported Inputs and Outputs
 
-- Supply a numeric or boolean NumPy array with at least two dimensions, a path
-  to a supported image file, or a directory containing supported image data.
+- Supply a numeric or boolean NumPy array with at least two dimensions.
+  File paths and folders are not accepted; load images as NumPy arrays before
+  calling the library.
 - Not standardized filters accept scalar 2D or 3D arrays; standardized filters
   require 3D arrays. `CannyFilter` accepts 2D images and automatically handles
   3D inputs slice-by-slice.
-- Pass one array or path directly as `inputs=value`. For multiple images, pass
-  an ordered flat collection of arrays and/or paths; nested collections and
-  unordered sets are not supported.
+- Pass one array directly as `inputs=value`. For multiple images, pass an
+  ordered flat collection of arrays; nested collections and unordered sets are
+  not supported.
+- Spatial image metadata is not inferred from a NumPy array. By default,
+  voxel spacing is treated as 1 on every axis. Supply `spacing=(...)` to
+  `execute()` when physical voxel spacing matters, in the same axis order as
+  the array. LoG and Gabor use spacing to express their scale parameters in
+  physical units; other filters operate in array-sample units. The filters do
+  not use image origin, direction, or patient metadata; retain those separately
+  if needed by your application. One spacing tuple applies to all arrays in an
+  execution; run arrays separately when their voxel spacing differs.
 - Read the result from `output[filter_instance]` or
-  `output[pipeline_instance]`. The value is a NumPy array, including when the
-  input came from a file; output dtype depends on the filter and its
-  `preserve_scalar_type` setting where available. Filtered files are not
-  automatically saved.
+  `output[pipeline_instance]`. The value is a NumPy array; output dtype
+  depends on the filter and its `preserve_scalar_type` setting where available.
+  Results are not written to disk automatically.
 - A color/channel axis is not treated specially. Use scalar image arrays.
 
 ## ❓ Troubleshooting

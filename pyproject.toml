@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "radiuma_filter"
-version = "0.0.1"
+version = "0.0.2"
 description = "Image filtering and execution library"
 readme = "README.md"
 license = { file = "LICENSE" }
@@ -14,14 +14,7 @@ dependencies = [
     "scipy>=1.10",
     "scikit-image>=0.20",
     "PyWavelets>=1.4",
-    "Pillow>=9.0",
-    "scikit-learn>=1.2",
-    "pynrrd>=1.0",
-    "SimpleITK>=2.2",
-    "nibabel>=5.0",
     "pandas>=2.0",
-    "pydicom>=2.4",
-    "psutil>=5.9",
 ]
 
 [tool.setuptools]

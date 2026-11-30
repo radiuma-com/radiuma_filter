@@ -5,14 +5,12 @@ import logging
 from importlib import metadata
 from typing import Any
 
-from ...api.errors import BackendUnavailableError, UnsupportedFilterError, UnsupportedInputError
+from ...api.errors import BackendUnavailableError, UnsupportedFilterError
 from ...api.execution import DevicePreference
-from ...api.extensions import FilterBackend, FilterContext, InputAdapter, InputSource
+from ...api.extensions import FilterBackend, FilterContext
 from ...filters import Filter
-from ..io.inputs import MemoryInputAdapter, PathInputAdapter
 
 _LOG = logging.getLogger(__name__)
-_INPUT_GROUP = "radiuma_filter.input_adapters"
 _FILTER_GROUP = "radiuma_filter.filter_backends"
 
 class BuiltinFilterBackend:
@@ -51,7 +49,7 @@ class BuiltinFilterBackend:
         return filter._apply(image)
 
 class ExtensionRegistry:
-    """Runtime registry for input adapters and filter backends."""
+    """Runtime registry for filter backends."""
 
     @staticmethod
     def _materialize(value: Any) -> tuple[Any, ...]:
@@ -68,46 +66,25 @@ class ExtensionRegistry:
         return (value,)
 
     @classmethod
-    def _discover_extensions(cls) -> tuple[tuple[Any, ...], tuple[Any, ...]]:
-        input_adapters: list[Any] = []
+    def _discover_extensions(cls) -> tuple[Any, ...]:
         filter_backends: list[Any] = []
-        for group, target in (
-            (_INPUT_GROUP, input_adapters),
-            (_FILTER_GROUP, filter_backends),
-        ):
-            for entry in metadata.entry_points(group=group):
-                try:
-                    target.extend(cls._materialize(entry.load()))
-                except Exception:
-                    _LOG.exception(
-                        "Failed to load filter extension %s:%s",
-                        group,
-                        entry.name,
-                    )
-        return tuple(input_adapters), tuple(filter_backends)
+        for entry in metadata.entry_points(group=_FILTER_GROUP):
+            try:
+                filter_backends.extend(cls._materialize(entry.load()))
+            except Exception:
+                _LOG.exception(
+                    "Failed to load filter extension %s:%s",
+                    _FILTER_GROUP,
+                    entry.name,
+                )
+        return tuple(filter_backends)
 
     def __init__(self) -> None:
-        external_adapters, external_backends = self._discover_extensions()
+        external_backends = self._discover_extensions()
         self._builtin_backend = BuiltinFilterBackend()
-        self._input_adapters: tuple[InputAdapter, ...] = (
-            MemoryInputAdapter(),
-            *external_adapters,
-            PathInputAdapter(),
-        )
         self._filter_backends: tuple[FilterBackend, ...] = (
             *external_backends,
             self._builtin_backend,
-        )
-
-    def resolve_input_adapter(self, source: InputSource) -> InputAdapter:
-        for adapter in self._input_adapters:
-            try:
-                if adapter.supports(source):
-                    return adapter
-            except Exception:
-                continue
-        raise UnsupportedInputError(
-            f"no installed input adapter supports {type(source).__name__}"
         )
 
     def resolve_filter_backend(

@@ -5,6 +5,8 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any, ClassVar, TYPE_CHECKING
 
+import numpy as np
+
 from ...api.errors import InvalidPipelineError
 
 if TYPE_CHECKING:
@@ -27,16 +29,18 @@ class FilterComponent:
     def execute(
         self,
         *,
-        inputs: object | Iterable[object],
+        inputs: np.ndarray | Iterable[np.ndarray],
+        spacing: tuple[float, ...] | None = None,
         options: "ExecutionOptions | None" = None,
         observers: "ExecutionObserver | Iterable[ExecutionObserver] | None" = None,
     ) -> "ExecutionResult":
-        """Execute this component over one or more logical inputs."""
+        """Execute over NumPy arrays, optionally supplying spacing in array-axis order."""
         from ...runtime.execution.engine import _RuntimeManager
 
         return _RuntimeManager.instance().execute(
             self,
             inputs=inputs,
+            spacing=spacing,
             options=options,
             observers=observers,
         )

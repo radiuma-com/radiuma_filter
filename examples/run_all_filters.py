@@ -1,6 +1,6 @@
 """Direct client examples for Radiuma Filter."""
 
-from pathlib import Path
+import numpy as np
 
 from radiuma_filter import (
     CannyFilter,
@@ -19,13 +19,11 @@ from radiuma_filter import (
 )
 
 
-SINGLE_IMAGE = Path(
-    r"PATH_TO_IMAGE"
-)
-
-IMAGE_FOLDER = Path(
-    r"PATH_TO_FOLDER"
-)
+SINGLE_IMAGE = np.random.default_rng(42).random((32, 32, 32), dtype=np.float32)
+IMAGE_ARRAYS = [
+    SINGLE_IMAGE,
+    np.random.default_rng(43).random((32, 32, 32), dtype=np.float32),
+]
 
 
 gaussian = GaussianFilter(sigma=1.5)
@@ -136,9 +134,9 @@ for output in result.output():
     print("CASE 1:", output.key, value.shape, value.dtype)
 
 
-# CASE 2: one filter x multiple images
+# CASE 2: one filter x multiple arrays
 result = gaussian.execute(
-    inputs=IMAGE_FOLDER,
+    inputs=IMAGE_ARRAYS,
     options=ExecutionOptions(
         max_in_flight=4,
         error_policy=ErrorPolicy.COLLECT,
@@ -189,9 +187,9 @@ for output in result.output():
         )
 
 
-# CASE 4: multiple independent filters x multiple images
+# CASE 4: multiple independent filters x multiple arrays
 result = independent_filters.execute(
-    inputs=IMAGE_FOLDER,
+    inputs=IMAGE_ARRAYS,
     options=ExecutionOptions(
         max_in_flight=4,
         error_policy=ErrorPolicy.COLLECT,
@@ -235,9 +233,9 @@ for output in result.output():
     print("CASE 5:", output.key, value.shape, value.dtype)
 
 
-# CASE 6: sequential pipeline x multiple images
+# CASE 6: sequential pipeline x multiple arrays
 result = sequential_pipeline.execute(
-    inputs=IMAGE_FOLDER,
+    inputs=IMAGE_ARRAYS,
     options=ExecutionOptions(
         max_in_flight=4,
         error_policy=ErrorPolicy.COLLECT,

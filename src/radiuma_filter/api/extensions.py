@@ -1,15 +1,13 @@
-"""Stable extension contracts for custom input adapters and filter backends.
+"""Stable extension contracts for custom filter backends.
 
 Normal end users do not need this module. It is the supported extension surface
-for packages that add new input formats or alternative CPU/GPU filter backends.
+for packages that add alternative CPU/GPU filter backends.
 """
 from __future__ import annotations
 
 import copy
-from collections.abc import Iterator, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
-from os import PathLike
-from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Protocol, runtime_checkable
 
@@ -20,46 +18,11 @@ from ..filters.core import Filter
 from .identity import CorrelationId, ExecutionId
 
 
-class InputSource:
-    """Normalized source marker used between the resolver and input adapters."""
-
-    __slots__ = ()
-
-
-    @staticmethod
-    def _normalize_path(value: str | PathLike[str]) -> Path:
-        return Path(value).expanduser()
-
-
-@dataclass(frozen=True, slots=True)
-class MemorySource(InputSource):
-    image: Any
-    key: str
-
-
-@dataclass(frozen=True, slots=True)
-class PathSource(InputSource):
-    path: Path
-
-    def __init__(self, path: str | PathLike[str]) -> None:
-        object.__setattr__(self, "path", self._normalize_path(path))
-
-
-@dataclass(frozen=True, slots=True)
-class DicomSeriesSource(InputSource):
-    directory: Path
-    series_id: str
-
-    def __init__(self, directory: str | PathLike[str], series_id: str) -> None:
-        object.__setattr__(self, "directory", self._normalize_path(directory))
-        object.__setattr__(self, "series_id", str(series_id))
-
-
 @dataclass(frozen=True, slots=True)
 class LogicalInput:
     index: int
     key: str
-    source: InputSource
+    data: np.ndarray
 
     def __post_init__(self) -> None:
         index = int(self.index)
@@ -70,13 +33,15 @@ class LogicalInput:
         if not key:
             raise ValueError("LogicalInput.key is required")
         object.__setattr__(self, "key", key)
-        if not isinstance(self.source, InputSource):
-            raise TypeError("LogicalInput.source must be InputSource")
+        if not isinstance(self.data, np.ndarray):
+            raise TypeError("LogicalInput.data must be numpy.ndarray")
+        if self.data.ndim < 2:
+            raise ValueError("LogicalInput.data must be at least 2D")
 
 
 @dataclass(frozen=True, slots=True)
 class LoadedImage:
-    """Metadata-preserving image payload used by input adapters and backends."""
+    """Array payload with optional spatial metadata for filter backends."""
 
     data: Any
     spacing: tuple[float, ...] | None = None
@@ -146,15 +111,6 @@ class FilterContext:
 
 
 @runtime_checkable
-class InputAdapter(Protocol):
-    """Extension contract for discovering and loading normalized inputs."""
-
-    def supports(self, source: InputSource) -> bool: ...
-    def discover(self, source: InputSource) -> Iterator[tuple[str, InputSource]]: ...
-    def load(self, item: LogicalInput) -> Any: ...
-
-
-@runtime_checkable
 class FilterBackend(Protocol):
     """Extension contract for executing a filter definition on a device."""
 
@@ -163,13 +119,8 @@ class FilterBackend(Protocol):
 
 
 __all__ = [
-    "DicomSeriesSource",
     "FilterBackend",
     "FilterContext",
-    "InputAdapter",
-    "InputSource",
     "LoadedImage",
     "LogicalInput",
-    "MemorySource",
-    "PathSource",
 ]
