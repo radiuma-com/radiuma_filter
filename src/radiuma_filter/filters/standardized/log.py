@@ -9,7 +9,11 @@ from .base import _StandardizedFilter
 
 @dataclass(frozen=True, slots=True, eq=False, kw_only=True)
 class LoGFilter(_StandardizedFilter):
-    """Parameters for the preserved standardized LoG implementation."""
+    """Parameters for standardized LoG and optional structure-tensor Riesz steering.
+
+    ``sigma_tensor`` (in millimetres) is required when ``riesz_steered`` is enabled.
+    Riesz orders use IBSI X,Y,Z order for Z,Y,X array data.
+    """
 
     by_slice: bool
     BoundaryCondition: str
@@ -18,6 +22,7 @@ class LoGFilter(_StandardizedFilter):
     sigma: float
     sigma_cutoff: float
     riesz: tuple[int, ...] | list[int] | None
+    sigma_tensor: float | None = None
 
     def _apply(self, image: Any) -> np.ndarray:
         module = self._legacy_module()
@@ -32,6 +37,7 @@ class LoGFilter(_StandardizedFilter):
                 self.sigma,
                 self.sigma_cutoff,
                 self.riesz,
+                self.sigma_tensor,
             )
         )
 

@@ -369,14 +369,8 @@ class FilterSet:
             logging.log(200, f"  coordinate_grid shapes: {[arr.shape for arr in coordinate_grid]}")
 
         # Compute the distances in the grid.
-        # coordinate_grid is a list of arrays when axis=None, so we need to stack them
-        # and compute the norm along axis 0 (the coordinate dimension)
-        try:
-            distance_grid = np.linalg.norm(np.stack(coordinate_grid, axis=0), axis=0)
-        except Exception as e:
-            # Try broadcasting first
-            broadcasted_grids = [np.broadcast_to(grid, self.filter_set.shape) for grid in coordinate_grid]
-            distance_grid = np.linalg.norm(np.stack(broadcasted_grids, axis=0), axis=0)
+        broadcasted_grids = [np.broadcast_to(grid, self.filter_set.shape) for grid in coordinate_grid]
+        distance_grid = np.linalg.norm(np.stack(broadcasted_grids, axis=0), axis=0)
 
         return distance_grid
 
@@ -478,16 +472,17 @@ class FilterSet:
         if not np.any(np.array(self.riesz) > 0):
             return
         # Check if the number of dimensions match.
-        if len(self.riesz) is not np.ndim(self.filter_set):
+        if len(self.riesz) != np.ndim(self.filter_set):
             raise ValueError(f"The number of transformation orders ({len(self.riesz)}) does not match the filter "
                              f"dimension ({np.ndim(self.filter_set)}).")
 
         try:
-            # Determine the order sum (L).
-            order_sum = np.sum(np.array(self.riesz))
+            # Riesz orders follow IBSI k1, k2, k3 (X, Y, Z), while arrays are Z, Y, X.
+            array_order = np.asarray(self.riesz)[::-1]
+            order_sum = np.sum(array_order)
 
             # Compute the pre-factor, see equation 4.11.
-            prefactor = (-1.0j) ** order_sum * np.sqrt(factorial(order_sum) / np.prod(factorial(np.array(self.riesz))))
+            prefactor = (-1.0j) ** order_sum * np.sqrt(factorial(order_sum) / np.prod(factorial(array_order)))
 
             # Distance grid, see equation 4.11.
             distance_grid = np.power(self._get_distance_grid(), order_sum)
@@ -496,7 +491,7 @@ class FilterSet:
             gradient_grid = np.ones(self.filter_set.shape, dtype=np.float32)
 
             # Iterate over transformation orders.
-            for ii, riesz_transform_order in enumerate(self.riesz):
+            for ii, riesz_transform_order in enumerate(array_order):
                 logging.log(200, f"  Processing axis {ii}, order {riesz_transform_order}")
                 # Skip if no transformation is required.
                 if riesz_transform_order == 0:
@@ -511,7 +506,12 @@ class FilterSet:
                 gradient_grid = np.multiply(gradient_grid, coord_power)
 
             # Divide by l2-norm.
-            gradient_grid = prefactor * np.divide(gradient_grid, distance_grid)
+            gradient_grid = prefactor * np.divide(
+                gradient_grid,
+                distance_grid,
+                out=np.zeros_like(gradient_grid),
+                where=distance_grid != 0,
+            )
 
             # Update filter by taking Hadamard product.
             shifted_filter = fft.fftshift(self.filter_set)
@@ -676,8 +676,12 @@ def RunLoGFilter(data, spacing,
                  mode,
                  riesz,
                  riesz_steered,
-                 by_slice
-                 ):
+                 by_slice,
+                 sigma_tensor=None):
+    spacing = np.asarray(spacing, dtype=float)
+    if riesz_steered and (not np.isfinite(sigma) or sigma <= 0.0):
+        raise ValueError("Structure-tensor steering requires a finite, positive LoG sigma.")
+
     if sigma == 0.0:
         voxel_grid = laplace(data, mode=mode)
 
@@ -686,25 +690,180 @@ def RunLoGFilter(data, spacing,
     elif sigma > 0.0:
 
         if by_slice:
-            vox_sigma = np.divide(np.full(shape=(2), fill_value=sigma), spacing[:2])
+            filter_spacing = spacing[1:]
         else:
-            vox_sigma = np.divide(np.full(shape=(3), fill_value=sigma), spacing)
+            filter_spacing = spacing
+        vox_sigma = np.divide(np.full(shape=filter_spacing.shape, fill_value=sigma), filter_spacing)
+
+        sigma_tensor_voxels = None
+        if sigma_tensor is not None:
+            sigma_tensor_voxels = np.divide(
+                np.full(shape=filter_spacing.shape, fill_value=sigma_tensor),
+                filter_spacing,
+            )
 
         voxel_grid = Log_transform_grid(voxel_grid=data, sigma=vox_sigma,
                                         sigma_cutoff=sigma_cutoff,
                                         by_slice=by_slice,
                                         riesz=riesz,
                                         riesz_steered=riesz_steered,
-                                        mode=mode)
+                                        mode=mode,
+                                        sigma_tensor=sigma_tensor_voxels)
 
         return voxel_grid
+
+
+def _apply_log_filter(voxel_grid, filter_weights, riesz, by_slice, mode):
+    filter_type = FilterSet2D if by_slice else FilterSet3D
+    log_filter = filter_type(filter_weights, riesz=riesz)
+    return log_filter.convolve(voxel_grid=voxel_grid, mode=mode, response="real")
+
+
+def _first_order_riesz_responses(voxel_grid, by_slice):
+    dimensions = 2 if by_slice else 3
+    spatial_axes = (1, 2) if by_slice else (0, 1, 2)
+    transformed = fft.fftn(voxel_grid, axes=spatial_axes)
+    frequency_grids = {}
+
+    for array_axis in spatial_axes:
+        frequencies = fft.fftfreq(voxel_grid.shape[array_axis])
+        if voxel_grid.shape[array_axis] % 2 == 0:
+            # Zero the self-conjugate Nyquist bin to keep each response real-valued.
+            frequencies[voxel_grid.shape[array_axis] // 2] = 0.0
+        reshape = [1] * voxel_grid.ndim
+        reshape[array_axis] = frequencies.size
+        frequency_grids[array_axis] = frequencies.reshape(reshape)
+
+    squared_norm = sum(np.square(grid) for grid in frequency_grids.values())
+    denominator = np.sqrt(squared_norm)
+    responses = []
+
+    # Riesz components use IBSI X,Y,Z order; arrays are stored Z,Y,X.
+    for riesz_axis in range(dimensions):
+        array_axis = spatial_axes[dimensions - riesz_axis - 1]
+        multiplier = np.divide(
+            -1.0j * frequency_grids[array_axis],
+            denominator,
+            out=np.zeros_like(denominator, dtype=np.complex128),
+            where=denominator != 0.0,
+        )
+        responses.append(np.real(fft.ifftn(transformed * multiplier, axes=spatial_axes)))
+
+    return responses
+
+
+def _riesz_component_orders(dimensions, total_order):
+    if dimensions == 1:
+        return [(total_order,)]
+    return [
+        (axis_order,) + remaining_order
+        for axis_order in range(total_order, -1, -1)
+        for remaining_order in _riesz_component_orders(dimensions - 1, total_order - axis_order)
+    ]
+
+
+def _steering_coefficients(riesz_order, rotations):
+    dimensions = len(riesz_order)
+    zero_order = (0,) * dimensions
+    polynomial = {zero_order: np.ones(rotations.shape[:-2], dtype=np.float64)}
+
+    for rotation_axis, multiplicity in enumerate(riesz_order):
+        for _ in range(multiplicity):
+            expanded = {}
+            for exponent, coefficient in polynomial.items():
+                for component_axis in range(dimensions):
+                    next_exponent = list(exponent)
+                    next_exponent[component_axis] += 1
+                    next_exponent = tuple(next_exponent)
+                    contribution = coefficient * rotations[..., rotation_axis, component_axis]
+                    if next_exponent in expanded:
+                        expanded[next_exponent] += contribution
+                    else:
+                        expanded[next_exponent] = contribution
+            polynomial = expanded
+
+    target_factorial = float(np.prod([factorial(value) for value in riesz_order]))
+    return {
+        component_order: polynomial[component_order]
+        * np.sqrt(float(np.prod([factorial(value) for value in component_order])) / target_factorial)
+        for component_order in _riesz_component_orders(dimensions, sum(riesz_order))
+    }
+
+
+def _steered_log_response(voxel_grid, filter_weights, sigma_tensor, riesz, by_slice, mode):
+    dimensions = 2 if by_slice else 3
+    if riesz is None or len(riesz) != dimensions:
+        raise ValueError(f"Riesz steering requires {dimensions} Riesz orders.")
+
+    try:
+        riesz_order = tuple(int(value) for value in riesz)
+    except (TypeError, ValueError, OverflowError) as error:
+        raise ValueError("Riesz orders must be non-negative integers.") from error
+    if any(value < 0 for value in riesz_order) or sum(riesz_order) == 0:
+        raise ValueError("Riesz steering requires at least one positive order and no negative orders.")
+    if any(value != original for value, original in zip(riesz_order, riesz)):
+        raise ValueError("Riesz orders must be non-negative integers.")
+    if sigma_tensor is None or np.shape(sigma_tensor) != (dimensions,):
+        raise ValueError(f"sigma_tensor must provide {dimensions} voxel-space values.")
+    if np.any(~np.isfinite(sigma_tensor)) or np.any(np.asarray(sigma_tensor) <= 0):
+        raise ValueError("sigma_tensor values must be finite and positive.")
+
+    first_order_responses = _first_order_riesz_responses(voxel_grid, by_slice)
+
+    if by_slice:
+        smoothing_sigma = (0.0, *np.asarray(sigma_tensor, dtype=float))
+    else:
+        smoothing_sigma = tuple(np.asarray(sigma_tensor, dtype=float))
+
+    tensor = np.empty(voxel_grid.shape + (dimensions, dimensions), dtype=np.float64)
+    for row in range(dimensions):
+        for column in range(row, dimensions):
+            product = first_order_responses[row] * first_order_responses[column]
+            smoothed_product = gaussian_filter(
+                product,
+                sigma=smoothing_sigma,
+                mode=mode,
+                cval=0.0,
+                truncate=4.0,
+            )
+            tensor[..., row, column] = smoothed_product
+            tensor[..., column, row] = smoothed_product
+
+    eigenvalues, eigenvectors = np.linalg.eigh(tensor)
+    eigenvalue_order = np.argsort(eigenvalues, axis=-1)[..., ::-1]
+    eigenvectors = np.take_along_axis(
+        eigenvectors,
+        np.broadcast_to(eigenvalue_order[..., np.newaxis, :], eigenvectors.shape),
+        axis=-1,
+    )
+    rotations = np.swapaxes(eigenvectors, -1, -2)
+
+    for axis in range(dimensions):
+        rows = rotations[..., axis, :]
+        leading_component = np.argmax(np.abs(rows), axis=-1)
+        leading_value = np.take_along_axis(rows, leading_component[..., np.newaxis], axis=-1)[..., 0]
+        rotations[..., axis, :] = rows * np.where(leading_value < 0, -1.0, 1.0)[..., np.newaxis]
+    if dimensions == 3:
+        rotations[..., 2, :] = np.cross(rotations[..., 0, :], rotations[..., 1, :])
+    else:
+        rotations[..., 1, :] = np.stack(
+            (-rotations[..., 0, 1], rotations[..., 0, 0]),
+            axis=-1,
+        )
+
+    coefficients = _steering_coefficients(riesz_order, rotations)
+    aligned_response = np.zeros(voxel_grid.shape, dtype=np.float64)
+    for component_order, coefficient in coefficients.items():
+        response = _apply_log_filter(voxel_grid, filter_weights, component_order, by_slice, mode)
+        aligned_response += coefficient * response
+    return aligned_response
 
 
 def Log_transform_grid(voxel_grid, sigma, sigma_cutoff, by_slice,
                        riesz,
                        riesz_steered,
-                       mode
-                       ):
+                       mode,
+                       sigma_tensor=None):
 
     try:
         filter_size = 1 + 2 * np.floor(sigma_cutoff * sigma + 0.5)
@@ -732,14 +891,24 @@ def Log_transform_grid(voxel_grid, sigma, sigma_cutoff, by_slice,
             norm_2 = np.power(z / sigma[0], 2.0) + np.power(y / sigma[1], 2.0) + np.power(x / sigma[2], 2.0)
 
         sigma_product = np.prod(sigma)
-        sigma_sum_sq = np.sum(sigma ** 2.0)
-        logging.log(200, f"  sigma_product: {sigma_product}, sigma_sum_sq: {sigma_sum_sq}")
+        sigma_scale_sq = np.max(sigma) ** 2.0
+        logging.log(200, f"  sigma_product: {sigma_product}, sigma_scale_sq: {sigma_scale_sq}")
 
-        scale_factor = - 1.0 / sigma_sum_sq * np.power(1.0 / np.sqrt((2.0 * np.pi) ** D * sigma_product ** 2), 1.0) * (D - norm_2)
+        scale_factor = - 1.0 / sigma_scale_sq * np.power(1.0 / np.sqrt((2.0 * np.pi) ** D * sigma_product ** 2), 1.0) * (D - norm_2)
         width_factor = - norm_2 / 2.0
 
         filter_weights = np.multiply(scale_factor, np.exp(width_factor))
         logging.log(200, f"  Filter weights shape: {filter_weights.shape}, dtype: {filter_weights.dtype}")
+
+        if riesz_steered:
+            return _steered_log_response(
+                voxel_grid,
+                filter_weights,
+                sigma_tensor,
+                riesz,
+                by_slice,
+                mode,
+            )
 
         if by_slice:
             log_filter = FilterSet2D(filter_weights,
@@ -773,7 +942,8 @@ def Log_transform_grid(voxel_grid, sigma, sigma_cutoff, by_slice,
     # "imaginary"
 
 
-def log_filter(img, by_slice, BoundaryCondition, img_average, riesz_steered, sigma, sigma_cutoff, riesz):
+def log_filter(img, by_slice, BoundaryCondition, img_average, riesz_steered, sigma, sigma_cutoff, riesz,
+               sigma_tensor=None):
     data = img[0]
     header = img[1]
 
@@ -797,7 +967,8 @@ def log_filter(img, by_slice, BoundaryCondition, img_average, riesz_steered, sig
                               mode,
                               riesz,
                               riesz_steered,
-                              by_slice
+                              by_slice,
+                              sigma_tensor
                               )
 
     return voxel_grid
