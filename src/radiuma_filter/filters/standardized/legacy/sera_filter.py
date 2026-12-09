@@ -346,7 +346,7 @@ class FilterSet:
     def _get_coordinate_grid(self, axis=None):
 
         # Determine the grid center.
-        grid_center = (np.array(self.filter_set.shape, dtype=np.float32) - 1.0) / 2.0
+        grid_center = (np.array(self.filter_set.shape, dtype=float) - 1.0) / 2.0
 
 
         # Determine distance from center
@@ -477,21 +477,20 @@ class FilterSet:
                              f"dimension ({np.ndim(self.filter_set)}).")
 
         try:
-            # Riesz orders follow IBSI k1, k2, k3 (X, Y, Z), while arrays are Z, Y, X.
-            array_order = np.asarray(self.riesz)[::-1]
-            order_sum = np.sum(array_order)
+            riesz_order = np.asarray(self.riesz)
+            order_sum = np.sum(riesz_order)
 
             # Compute the pre-factor, see equation 4.11.
-            prefactor = (-1.0j) ** order_sum * np.sqrt(factorial(order_sum) / np.prod(factorial(array_order)))
+            prefactor = (-1.0j) ** order_sum * np.sqrt(factorial(order_sum) / np.prod(factorial(riesz_order)))
 
             # Distance grid, see equation 4.11.
             distance_grid = np.power(self._get_distance_grid(), order_sum)
 
             # Set up gradient grid.
-            gradient_grid = np.ones(self.filter_set.shape, dtype=np.float32)
+            gradient_grid = np.ones(self.filter_set.shape, dtype=complex)
 
             # Iterate over transformation orders.
-            for ii, riesz_transform_order in enumerate(array_order):
+            for ii, riesz_transform_order in enumerate(riesz_order):
                 logging.log(200, f"  Processing axis {ii}, order {riesz_transform_order}")
                 # Skip if no transformation is required.
                 if riesz_transform_order == 0:
@@ -965,19 +964,31 @@ def Log_transform_grid(voxel_grid, sigma, sigma_cutoff, by_slice,
         else:
             D = 3.0
             logging.log(200, f"  Creating 3D mgrid with filter_size[0]={filter_size[0]}, filter_size[1]={filter_size[1]}, filter_size[2]={filter_size[2]}")
-            z, y, x = np.mgrid[:filter_size[0], :filter_size[1], :filter_size[2]].astype(np.float32)
+            coordinates = np.mgrid[:filter_size[0], :filter_size[1], :filter_size[2]].astype(float)
+            if riesz_steered:
+                coordinates = coordinates.astype(np.float32)
+            z, y, x = coordinates
             z -= (filter_size[0] - 1.0) / 2.0
             y -= (filter_size[1] - 1.0) / 2.0
             x -= (filter_size[2] - 1.0) / 2.0
 
-            norm_2 = np.power(z / sigma[0], 2.0) + np.power(y / sigma[1], 2.0) + np.power(x / sigma[2], 2.0)
+            if riesz_steered:
+                norm_2 = np.power(z / sigma[0], 2.0) + np.power(y / sigma[1], 2.0) + np.power(x / sigma[2], 2.0)
+            else:
+                norm_2 = np.power(z, 2.0) + np.power(y, 2.0) + np.power(x, 2.0)
 
-        sigma_product = np.prod(sigma)
-        sigma_scale_sq = np.max(sigma) ** 2.0
-        logging.log(200, f"  sigma_product: {sigma_product}, sigma_scale_sq: {sigma_scale_sq}")
-
-        scale_factor = - 1.0 / sigma_scale_sq * np.power(1.0 / np.sqrt((2.0 * np.pi) ** D * sigma_product ** 2), 1.0) * (D - norm_2)
-        width_factor = - norm_2 / 2.0
+        if riesz_steered or by_slice:
+            sigma_product = np.prod(sigma)
+            sigma_scale_sq = np.max(sigma) ** 2.0
+            logging.log(200, f"  sigma_product: {sigma_product}, sigma_scale_sq: {sigma_scale_sq}")
+            scale_factor = - 1.0 / sigma_scale_sq * np.power(1.0 / np.sqrt((2.0 * np.pi) ** D * sigma_product ** 2), 1.0) * (D - norm_2)
+            width_factor = - norm_2 / 2.0
+        else:
+            sigma = np.max(sigma)
+            scale_factor = -1.0 / sigma**2.0 * np.power(
+                1.0 / np.sqrt(2.0 * np.pi * sigma**2.0), D
+            ) * (D - norm_2 / sigma**2.0)
+            width_factor = -norm_2 / (2.0 * sigma**2.0)
 
         filter_weights = np.multiply(scale_factor, np.exp(width_factor))
         logging.log(200, f"  Filter weights shape: {filter_weights.shape}, dtype: {filter_weights.dtype}")
@@ -1487,7 +1498,7 @@ class NonSeparableWavelet:
 
         # Determine distance from center
         coordinate_grids = np.indices(filter_shape, sparse=True)
-        distance_grid = np.zeros(filter_shape, dtype=np.float32)
+        distance_grid = np.zeros(filter_shape, dtype=float)
         for coordinate_grid, center_pos in zip(coordinate_grids, grid_center):
             distance_grid += ((coordinate_grid - center_pos) / center_pos) ** 2
         distance_grid = np.sqrt(distance_grid)
