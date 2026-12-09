@@ -9,7 +9,11 @@ from .base import _StandardizedFilter
 
 @dataclass(frozen=True, slots=True, eq=False, kw_only=True)
 class WaveletFilter(_StandardizedFilter):
-    """Parameters for the preserved standardized Wavelet implementation."""
+    """Parameters for standardized wavelet filters.
+
+    ``sigma_tensor`` is specified in millimetres and is required when
+    structure-tensor Riesz steering is enabled.
+    """
 
     by_slice: bool
     mode: str
@@ -22,6 +26,7 @@ class WaveletFilter(_StandardizedFilter):
     filter_size: int | tuple[int, ...] | list[int]
     riesz: tuple[int, ...] | list[int] | None
     wavelet_type: str
+    sigma_tensor: float | None = None
 
     def _apply(self, image: Any) -> np.ndarray:
         module = self._legacy_module()
@@ -40,6 +45,7 @@ class WaveletFilter(_StandardizedFilter):
                 self.filter_size,
                 self.riesz,
                 self.wavelet_type,
+                self.sigma_tensor,
             )
         )
 

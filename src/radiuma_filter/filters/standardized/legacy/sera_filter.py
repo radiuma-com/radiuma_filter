@@ -719,14 +719,23 @@ def _apply_log_filter(voxel_grid, filter_weights, riesz, by_slice, mode):
     return log_filter.convolve(voxel_grid=voxel_grid, mode=mode, response="real")
 
 
-def _first_order_riesz_responses(voxel_grid, by_slice):
+def _first_order_riesz_responses(voxel_grid, by_slice, spacing=None):
     dimensions = 2 if by_slice else 3
     spatial_axes = (1, 2) if by_slice else (0, 1, 2)
     transformed = fft.fftn(voxel_grid, axes=spatial_axes)
     frequency_grids = {}
+    array_spacing = None
+    if spacing is not None:
+        spacing = np.asarray(spacing, dtype=float)
+        if spacing.shape != (3,) or np.any(~np.isfinite(spacing)) or np.any(spacing <= 0):
+            raise ValueError("Image spacing must contain three finite positive values.")
+        array_spacing = spacing
+        if by_slice:
+            array_spacing = array_spacing[1:]
 
-    for array_axis in spatial_axes:
-        frequencies = fft.fftfreq(voxel_grid.shape[array_axis])
+    for axis_index, array_axis in enumerate(spatial_axes):
+        axis_spacing = 1.0 if array_spacing is None else array_spacing[axis_index]
+        frequencies = fft.fftfreq(voxel_grid.shape[array_axis], d=axis_spacing)
         if voxel_grid.shape[array_axis] % 2 == 0:
             # Zero the self-conjugate Nyquist bin to keep each response real-valued.
             frequencies[voxel_grid.shape[array_axis] // 2] = 0.0
@@ -790,30 +799,22 @@ def _steering_coefficients(riesz_order, rotations):
     }
 
 
-def _steered_log_response(voxel_grid, filter_weights, sigma_tensor, riesz, by_slice, mode):
+def _structure_tensor_rotations(voxel_grid, smoothing_sigma, by_slice, mode, spacing=None):
     dimensions = 2 if by_slice else 3
-    if riesz is None or len(riesz) != dimensions:
-        raise ValueError(f"Riesz steering requires {dimensions} Riesz orders.")
-
-    try:
-        riesz_order = tuple(int(value) for value in riesz)
-    except (TypeError, ValueError, OverflowError) as error:
-        raise ValueError("Riesz orders must be non-negative integers.") from error
-    if any(value < 0 for value in riesz_order) or sum(riesz_order) == 0:
-        raise ValueError("Riesz steering requires at least one positive order and no negative orders.")
-    if any(value != original for value, original in zip(riesz_order, riesz)):
-        raise ValueError("Riesz orders must be non-negative integers.")
-    if sigma_tensor is None or np.shape(sigma_tensor) != (dimensions,):
+    if np.shape(smoothing_sigma) != (dimensions,):
         raise ValueError(f"sigma_tensor must provide {dimensions} voxel-space values.")
-    if np.any(~np.isfinite(sigma_tensor)) or np.any(np.asarray(sigma_tensor) <= 0):
+    if np.any(~np.isfinite(smoothing_sigma)) or np.any(np.asarray(smoothing_sigma) <= 0):
         raise ValueError("sigma_tensor values must be finite and positive.")
 
-    first_order_responses = _first_order_riesz_responses(voxel_grid, by_slice)
-
+    first_order_responses = _first_order_riesz_responses(
+        voxel_grid,
+        by_slice,
+        spacing=spacing,
+    )
     if by_slice:
-        smoothing_sigma = (0.0, *np.asarray(sigma_tensor, dtype=float))
+        smoothing_sigma = (0.0, *np.asarray(smoothing_sigma, dtype=float))
     else:
-        smoothing_sigma = tuple(np.asarray(sigma_tensor, dtype=float))
+        smoothing_sigma = tuple(np.asarray(smoothing_sigma, dtype=float))
 
     tensor = np.empty(voxel_grid.shape + (dimensions, dimensions), dtype=np.float64)
     for row in range(dimensions):
@@ -850,11 +851,92 @@ def _steered_log_response(voxel_grid, filter_weights, sigma_tensor, riesz, by_sl
             (-rotations[..., 0, 1], rotations[..., 0, 0]),
             axis=-1,
         )
+    return rotations
 
+
+def _steered_log_response(voxel_grid, filter_weights, sigma_tensor, riesz, by_slice, mode):
+    dimensions = 2 if by_slice else 3
+    if riesz is None or len(riesz) != dimensions:
+        raise ValueError(f"Riesz steering requires {dimensions} Riesz orders.")
+
+    try:
+        riesz_order = tuple(int(value) for value in riesz)
+    except (TypeError, ValueError, OverflowError) as error:
+        raise ValueError("Riesz orders must be non-negative integers.") from error
+    if any(value < 0 for value in riesz_order) or sum(riesz_order) == 0:
+        raise ValueError("Riesz steering requires at least one positive order and no negative orders.")
+    if any(value != original for value, original in zip(riesz_order, riesz)):
+        raise ValueError("Riesz orders must be non-negative integers.")
+    if sigma_tensor is None or np.shape(sigma_tensor) != (dimensions,):
+        raise ValueError(f"sigma_tensor must provide {dimensions} voxel-space values.")
+    if np.any(~np.isfinite(sigma_tensor)) or np.any(np.asarray(sigma_tensor) <= 0):
+        raise ValueError("sigma_tensor values must be finite and positive.")
+
+    rotations = _structure_tensor_rotations(
+        voxel_grid,
+        sigma_tensor,
+        by_slice,
+        mode,
+    )
     coefficients = _steering_coefficients(riesz_order, rotations)
     aligned_response = np.zeros(voxel_grid.shape, dtype=np.float64)
     for component_order, coefficient in coefficients.items():
         response = _apply_log_filter(voxel_grid, filter_weights, component_order, by_slice, mode)
+        aligned_response += coefficient * response
+    return aligned_response
+
+
+def _steered_wavelet_response(
+        voxel_grid,
+        wavelet_kernel_f,
+        sigma_tensor_voxels,
+        riesz,
+        by_slice,
+        mode,
+        spacing):
+    dimensions = 2 if by_slice else 3
+    if riesz is None or len(riesz) != dimensions:
+        raise ValueError(f"Riesz steering requires {dimensions} Riesz orders.")
+
+    try:
+        riesz_order = tuple(int(value) for value in riesz)
+    except (TypeError, ValueError, OverflowError) as error:
+        raise ValueError("Riesz orders must be non-negative integers.") from error
+    if any(value < 0 for value in riesz_order) or sum(riesz_order) == 0:
+        raise ValueError("Riesz steering requires at least one positive order and no negative orders.")
+    if any(value != original for value, original in zip(riesz_order, riesz)):
+        raise ValueError("Riesz orders must be non-negative integers.")
+
+    rotations = _structure_tensor_rotations(
+        voxel_grid,
+        sigma_tensor_voxels,
+        by_slice,
+        mode,
+        spacing=spacing,
+    )
+    coefficients = _steering_coefficients(riesz_order, rotations)
+    aligned_response = np.zeros(voxel_grid.shape, dtype=np.float64)
+    filter_type = FilterSet2D if by_slice else FilterSet3D
+    for component_order, coefficient in coefficients.items():
+        filter_set = filter_type(
+            filter_set=fft.ifftshift(wavelet_kernel_f),
+            transformed=True,
+            pad_image=False,
+            riesz=component_order,
+        )
+        if by_slice:
+            response = filter_set.convolve(
+                voxel_grid=voxel_grid,
+                mode=mode,
+                response="real",
+                axis=0,
+            )
+        else:
+            response = filter_set.convolve(
+                voxel_grid=voxel_grid,
+                mode=mode,
+                response="real",
+            )
         aligned_response += coefficient * response
     return aligned_response
 
@@ -1321,7 +1403,9 @@ class NonSeparableWavelet:
                  filter_size,
                  riesz=None,
                  riesz_steered=False,
-                 response="real"):
+                 response="real",
+                 sigma_tensor=None,
+                 spacing=None):
         self.by_slice = by_slice
         self.wavelet_family = wavelet_family
         self.filter_size = filter_size
@@ -1329,6 +1413,8 @@ class NonSeparableWavelet:
         self.mode = mode
         self.riesz = riesz
         self.riesz_steered = riesz_steered
+        self.sigma_tensor = sigma_tensor
+        self.spacing = spacing
         self.response = response
 
     def shannon_filter(self, decomposition_level=1, filter_size=None):
@@ -1400,11 +1486,11 @@ class NonSeparableWavelet:
         grid_center = (np.array(filter_shape, dtype=np.float32) - 1.0) / 2.0
 
         # Determine distance from center
-        distance_grid = list(np.indices(filter_shape, sparse=True))
-        distance_grid = [(distance_grid[ii] - center_pos) / center_pos for ii, center_pos in enumerate(grid_center)]
-
-        # Compute the distances in the grid.
-        distance_grid = np.linalg.norm(distance_grid)
+        coordinate_grids = np.indices(filter_shape, sparse=True)
+        distance_grid = np.zeros(filter_shape, dtype=np.float32)
+        for coordinate_grid, center_pos in zip(coordinate_grids, grid_center):
+            distance_grid += ((coordinate_grid - center_pos) / center_pos) ** 2
+        distance_grid = np.sqrt(distance_grid)
 
         # Set the Nyquist frequency
         decomposed_max_frequency = self.max_frequency / 2.0 ** (decomposition_level - 1.0)
@@ -1422,6 +1508,30 @@ class NonSeparableWavelet:
                                                    filter_size=voxel_grid.shape)
         else:
             raise ValueError(f"The specified wavelet family is not implemented: {self.wavelet_family}")
+
+        if self.riesz_steered:
+            if self.sigma_tensor is None or not np.isfinite(self.sigma_tensor) or self.sigma_tensor <= 0.0:
+                raise ValueError("Structure-tensor steering requires a finite, positive sigma_tensor.")
+            spacing = np.asarray(
+                self.spacing if self.spacing is not None else (1.0, 1.0, 1.0),
+                dtype=float,
+            )
+            if spacing.shape != (3,) or np.any(~np.isfinite(spacing)) or np.any(spacing <= 0.0):
+                raise ValueError("Image spacing must contain three finite positive values.")
+            if self.by_slice:
+                spatial_spacing = spacing[1:]
+            else:
+                spatial_spacing = spacing
+            sigma_tensor_voxels = float(self.sigma_tensor) / spatial_spacing
+            return _steered_wavelet_response(
+                voxel_grid,
+                wavelet_kernel_f,
+                sigma_tensor_voxels,
+                self.riesz,
+                self.by_slice,
+                self.mode,
+                spacing,
+            )
 
         if self.by_slice:
             # Create filter set, and assign wavelet filter. Note the ifftshift that is present to go from a centric
@@ -1455,7 +1565,7 @@ class NonSeparableWavelet:
 
 
 def Wavelet_filter(img, by_slice, mode, filter_config, pooling_method, wavelet_family, riesz_steered, rot_invariance,
-                   decomposition_level, filter_size, riesz, wavelet_type):
+                   decomposition_level, filter_size, riesz, wavelet_type, sigma_tensor=None):
     data = img[0]
     # header = img[1]
 
@@ -1502,12 +1612,15 @@ def Wavelet_filter(img, by_slice, mode, filter_config, pooling_method, wavelet_f
     else:
 
         if wavelet_family in ["simoncelli", "shannon"]:
+            spacing = img[1].get("spacing", (1.0, 1.0, 1.0))
             filter_set = NonSeparableWavelet(by_slice=by_slice,
                                              mode=mode,
                                              wavelet_family=wavelet_family,
                                              filter_size=filter_size,
                                              riesz=riesz,
-                                             riesz_steered=riesz_steered)
+                                             riesz_steered=riesz_steered,
+                                             sigma_tensor=sigma_tensor,
+                                             spacing=spacing)
 
         else:
             raise ValueError(f"{wavelet_family} is not a known separable wavelet.")
