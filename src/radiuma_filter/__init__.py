@@ -4,6 +4,8 @@ The public Composite hierarchy is ``FilterComponent`` -> ``Filter`` leaves and
 ``FilterPipeline`` composites. Every component owns the same
 ``execute(inputs=...)`` operation; execution infrastructure remains private.
 """
+__version__ = "0.0.4"
+
 from .api.errors import (
     BackendUnavailableError,
     DuplicateComponentError,
@@ -40,6 +42,7 @@ from .filters import (
 )
 
 __all__ = [
+    "__version__",
     "BackendUnavailableError",
     "CannyFilter",
     "DevicePreference",

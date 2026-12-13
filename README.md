@@ -701,9 +701,20 @@ accessible from `radiuma_filter.api.logs`.
 
 ## 🕒 Version History
 
+### 0.0.4
+
+- Added `sigma_tensor` support to Riesz-steered LoG and wavelet filters.
+- Added execution observers, structured execution logs, materialized results,
+  and repeatable result access.
+- Added external filter-backend discovery through the
+  `radiuma_filter.filter_backends` entry-point group.
+- Completed the IBSI 2 Phase 1 reproducibility documentation and 36-filter
+  Table 6.1 notebook workflow.
+- Corrected and expanded package metadata and release information.
+
 ### 0.0.3
 
-- Current release of the `radiuma_filter` package.
+- Released package version 0.0.3.
 - Ten built-in not standardized and standardized filters.
 - NumPy-array execution, sequential and independent pipelines,
   and configurable execution options.

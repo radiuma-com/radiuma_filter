@@ -1,14 +1,29 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "radiuma_filter"
-version = "0.0.3"
+version = "0.0.4"
 description = "Image filtering and execution library"
 readme = "README.md"
-license = { file = "LICENSE" }
+license = "MIT"
 requires-python = ">=3.11"
+authors = [
+    { name = "Dr. Mohammad R. Salmanpour" },
+    { name = "Yasaman Salehi" },
+]
+keywords = ["medical-imaging", "image-filtering", "radiomics", "IBSI", "numpy"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Image Processing",
+    "Topic :: Scientific/Engineering :: Medical Science",
+]
 dependencies = [
     "numpy>=1.23.5",
     "scipy>=1.10",
@@ -16,6 +31,12 @@ dependencies = [
     "PyWavelets>=1.4",
     "pandas>=2.0",
 ]
+
+[project.urls]
+Homepage = "https://github.com/radiuma-com/radiuma_filter"
+Documentation = "https://github.com/radiuma-com/radiuma_filter#readme"
+Repository = "https://github.com/radiuma-com/radiuma_filter"
+Issues = "https://github.com/radiuma-com/radiuma_filter/issues"
 
 [tool.setuptools]
 package-dir = {"" = "src"}
