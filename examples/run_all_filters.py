@@ -56,6 +56,7 @@ log = LoGFilter(
     sigma=1.0,
     sigma_cutoff=4.0,
     riesz=None,
+    sigma_tensor=None,
 )
 
 laws = LawsFilter(
@@ -94,6 +95,7 @@ wavelet = WaveletFilter(
     filter_size=3,
     riesz=None,
     wavelet_type="haar",
+    sigma_tensor=None,
 )
 
 
@@ -122,6 +124,11 @@ sequential_pipeline = FilterPipeline.sequence(
     canny,
     name="denoise-and-edge",
 )
+
+
+class PrintObserver:
+    def on_event(self, event):
+        print("EVENT:", event.type.value)
 
 
 # CASE 1: one filter x one image
@@ -249,3 +256,20 @@ for output in result.output():
 
     value = output[sequential_pipeline]
     print("CASE 6:", output.key, value.shape, value.dtype)
+
+
+# CASE 7: observer and repeatable materialized result
+with gaussian.execute(
+    inputs=SINGLE_IMAGE,
+    options=ExecutionOptions(progress=False),
+    observers=PrintObserver(),
+) as result:
+    result.materialize()
+    first_pass = list(result.output())
+    second_pass = list(result.output())
+
+    if len(first_pass) != len(second_pass):
+        raise RuntimeError("Materialized output changed between passes")
+
+    value = first_pass[0][gaussian]
+    print("CASE 7:", first_pass[0].key, value.shape, value.dtype)

@@ -49,6 +49,8 @@ configured with `ExecutionOptions`.
     - [`GaborFilter`](#gaborfilter)
     - [`WaveletFilter`](#waveletfilter)
 - [📐 Supported Inputs and Outputs](#-supported-inputs-and-outputs)
+- [📚 API Reference](#-api-reference)
+- [⚡ Performance Tips](#-performance-tips)
 - [❓ Troubleshooting](#-troubleshooting)
   - [❓ Get Help](#-get-help)
 - [🕒 Version History](#-version-history)
@@ -68,8 +70,52 @@ Watch our tutorial videos on our [YouTube channel](https://www.youtube.com/@Radi
 
 ## 🧩 IBSI Compliance
 
-This section is reserved for IBSI compliance and validation information.
-Content will be added here at a later stage.
+The repository includes the
+[IBSI 2 – Phase 1 reproducibility assets](ibsi_calibration/README.md):
+
+- [`phase1.ipynb`](ibsi_calibration/phase1.ipynb) generates the standardized
+  filter response maps defined in Table 6.1 of the IBSI 2 reference manual.
+- The notebook generates 36 response maps for Mean, LoG, Laws, Gabor,
+  Daubechies, Coiflet, Haar, Simoncelli, Riesz-transformed LoG, and
+  Riesz-transformed Simoncelli filters.
+- NIfTI response maps are written to `radiuma/radiuma_<filter_id>.nii.gz`.
+- Input and output arrays are converted to 32-bit floating point. Exported
+  NIfTI files retain the source origin, spacing, and direction.
+
+### Required Data
+
+The IBSI digital phantoms must be downloaded from the
+[official IBSI 2 dataset](https://github.com/theibsi/data_sets/tree/master/ibsi_2_digital_phantom).
+The notebook requires these NIfTI inputs:
+
+```text
+ibsi_2_digital_phantom/nifti/
+├── checkerboard/image/checkerboard.nii.gz
+├── impulse/image/impulse.nii.gz
+├── sphere/image/sphere.nii.gz
+└── pattern_1/image/pattern_1.nii.gz
+```
+
+Set the `path` variable in the notebook's **Read Data** section to the
+downloaded `nifti` directory, select a Python 3.11+ kernel, and run all cells.
+The `run_ibsi_table_6_1()` cell validates that all 36 configured filter IDs
+were produced.
+
+### Validation and Submission
+
+Generating the maps is not itself proof of IBSI compliance. Compare them
+voxel-wise with the
+[official IBSI 2 reference data](https://github.com/theibsi/ibsi_2_reference_data).
+The IBSI tolerance is 1% of the reference map intensity range for absolute
+voxel differences. Confirm dimensions and spatial alignment before comparison.
+
+The notebook does not perform the comparison or submit results. Submission
+instructions are available from the
+[IBSI upload portal](https://ibsi.radiomics.hevs.ch/) and
+[upload instructions](https://theibsi.github.io/uploads/).
+
+See [`ibsi_calibration/README.md`](ibsi_calibration/README.md) for installation,
+filter IDs, output layout, and validation instructions.
 
 ## ✨ Key Features
 
@@ -83,6 +129,11 @@ Content will be added here at a later stage.
   using the same interface.
 - **Configurable runtime:** Choose the error policy, progress display, and
   number of in-flight inputs.
+- **Execution observability:** Subscribe per execution with observers, inspect
+  execution errors and structured logs, and materialize or close lazy results.
+- **Backend-ready execution:** The built-in CPU backend runs all filters;
+  external backends can be discovered through the
+  `radiuma_filter.filter_backends` entry-point group.
 
 ## 📥 Installation
 
@@ -351,6 +402,7 @@ LoGFilter(
     sigma=1.0,
     sigma_cutoff=4.0,
     riesz=None,
+    sigma_tensor=None,
 )
 ```
 
@@ -363,6 +415,7 @@ LoGFilter(
 | `sigma`             | Gaussian scale for the LoG kernel. The scale is in array-sample units unless voxel spacing is supplied to `execute()`.                                  |
 | `sigma_cutoff`      | Truncation multiplier that controls the kernel extent relative to `sigma`.                                                                                |
 | `riesz`             | Optional Riesz transform order(s); `None` disables the transform. When a nonzero order activates it, the order list must match the filter dimensionality. |
+| `sigma_tensor`      | Optional positive structure-tensor smoothing scale in millimetres. Required for Riesz-steered LoG when `riesz_steered=True`. |
 
 #### `LawsFilter`
 
@@ -442,6 +495,7 @@ WaveletFilter(
     filter_size=3,
     riesz=None,
     wavelet_type="haar",
+    sigma_tensor=None,
 )
 ```
 
@@ -458,6 +512,7 @@ WaveletFilter(
 | `filter_size`         | Size of the filter used by the non-separable path; may be an integer or a per-axis size sequence.                                                             |
 | `riesz`               | Optional Riesz transform order(s); `None` disables the transform.                                                                                           |
 | `wavelet_type`        | Wavelet name. Discrete PyWavelets names (for example, `"haar"`) select the separable path.                                                                  |
+| `sigma_tensor`        | Optional positive structure-tensor smoothing scale in millimetres. Required for Riesz-steered wavelets.                                                 |
 
 `wavelet_family` and `wavelet_type` serve different roles in the preserved
 implementation: `wavelet_type` identifies a discrete separable wavelet, while
@@ -521,6 +576,26 @@ result = gaussian.execute(inputs=image, options=options)
 With `ErrorPolicy.COLLECT`, inspect `output.errors` for failures associated
 with that input and `result.errors` for the execution's collected errors.
 
+An `ExecutionObserver` can receive immutable `ExecutionEvent` notifications:
+
+```python
+class Observer:
+    def on_event(self, event):
+        print(event.type.value, event.execution_id)
+
+result = gaussian.execute(
+    inputs=image,
+    options=ExecutionOptions(progress=False),
+    observers=Observer(),
+)
+```
+
+`ExecutionResult` exposes a lazy, single-stream `output()` operation. Use
+`materialize()` when repeatable access is needed, `close()` to release the
+active result, and `result.logs` to query the structured execution journal.
+The result also reports `id`, `roots`, `errors`, `is_materialized`, and
+`is_closed`.
+
 ## 📐 Supported Inputs and Outputs
 
 - Supply a numeric or boolean NumPy array with at least two dimensions.
@@ -545,6 +620,60 @@ with that input and `result.errors` for the execution's collected errors.
   depends on the filter and its `preserve_scalar_type` setting where available.
   Results are not written to disk automatically.
 - A color/channel axis is not treated specially. Use scalar image arrays.
+
+## 📚 API Reference
+
+### `Filter.execute(*, inputs, spacing=None, options=None, observers=None)`
+
+Executes an individual filter on one NumPy array or an ordered collection of
+arrays. The method returns an `ExecutionResult`.
+
+### `FilterPipeline.sequence(*filters, name=None)`
+
+Creates a pipeline in which each filter receives the previous filter's output.
+
+### `FilterPipeline.independent(*filters, name=None)`
+
+Creates a pipeline in which each filter processes the same original input.
+
+### `ExecutionOptions`
+
+Configures execution with `max_in_flight`, `error_policy`, `device`, and
+`progress`.
+
+### `ExecutionResult`
+
+Provides the execution ID, root components, collected errors, structured logs,
+materialized state, and lazy single-pass output records. Call `materialize()`
+before repeated output access, or use `close()` to release an active result.
+
+### Observability
+
+`ExecutionObserver` receives `ExecutionEvent` objects for execution and filter
+lifecycles. The event types are `EXECUTION_STARTED`, `EXECUTION_COMPLETED`,
+`EXECUTION_FAILED`, `FILTER_STARTED`, `FILTER_COMPLETED`, `FILTER_FAILED`, and
+`PROBLEM`.
+
+Supported public package exports include all ten filter classes,
+`FilterPipeline`, `ExecutionOptions`, `ExecutionResult`, `ExecutionObserver`,
+`ExecutionEvent`, `EventType`, `ErrorPolicy`, `DevicePreference`, and the
+filtering exceptions listed in
+[`radiuma_filter/__init__.py`](src/radiuma_filter/__init__.py). Execution logs
+are available through `ExecutionResult.logs`; structured log types remain
+accessible from `radiuma_filter.api.logs`.
+
+## ⚡ Performance Tips
+
+1. Use NumPy arrays that match the filter dimensionality and numeric requirements.
+2. Reuse filter objects and pipeline objects for repeated executions.
+3. Use `max_in_flight` to process independent inputs concurrently; keep it at
+   `1` for low-memory or CPU-limited environments.
+4. Supply voxel `spacing` only when a scale-sensitive filter should use physical
+   units.
+5. Use `ErrorPolicy.COLLECT` for batch execution so one input failure does not
+   discard other successfully processed outputs.
+6. Index execution outputs with the exact filter or pipeline instance that was
+   executed.
 
 ## ❓ Troubleshooting
 
@@ -572,11 +701,11 @@ with that input and `result.errors` for the execution's collected errors.
 
 ## 🕒 Version History
 
-### 0.0.0
+### 0.0.3
 
-- Initial release of the `radiuma_filter` package.
+- Current release of the `radiuma_filter` package.
 - Ten built-in not standardized and standardized filters.
-- NumPy-array and image-file execution, sequential and independent pipelines,
+- NumPy-array execution, sequential and independent pipelines,
   and configurable execution options.
 
 ## 📬 Contact
@@ -607,10 +736,21 @@ For technical support and maintenance inquiries, please contact:
 
 ## 📚 Citation
 
-Citation information will be added when available.
+If you use Radiuma Filter in academic work, cite the Radiuma paper:
+
+- [Radiuma: A Unified Zero-Code Executable Graphical Workflow Generator for Reproducible and Shareable Medical Image Analysis and Machine Learning](https://arxiv.org/abs/2605.24201)
 
 ```bibtex
-Coming soon
+@misc{salmanpour2026radiuma,
+  title         = {Radiuma: A Unified Zero-Code Executable Graphical Workflow Generator for Reproducible and Shareable Medical Image Analysis and Machine Learning},
+  author        = {Salmanpour, Mohammad R. and Oveisi, Mehrdad and Shiri, Isaac and Rahmim, Arman},
+  year          = {2026},
+  eprint        = {2605.24201},
+  archivePrefix = {arXiv},
+  primaryClass  = {cs.CV},
+  doi           = {10.48550/arXiv.2605.24201},
+  url           = {https://arxiv.org/abs/2605.24201}
+}
 ```
 
 ## 📜 License
