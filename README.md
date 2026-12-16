@@ -706,8 +706,6 @@ accessible from `radiuma_filter.api.logs`.
 - Added `sigma_tensor` support to Riesz-steered LoG and wavelet filters.
 - Added execution observers, structured execution logs, materialized results,
   and repeatable result access.
-- Added external filter-backend discovery through the
-  `radiuma_filter.filter_backends` entry-point group.
 - Completed the IBSI 2 Phase 1 reproducibility documentation and 36-filter
   Table 6.1 notebook workflow.
 - Corrected and expanded package metadata and release information.

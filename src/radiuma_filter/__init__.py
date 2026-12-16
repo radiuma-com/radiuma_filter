@@ -4,7 +4,7 @@ The public Composite hierarchy is ``FilterComponent`` -> ``Filter`` leaves and
 ``FilterPipeline`` composites. Every component owns the same
 ``execute(inputs=...)`` operation; execution infrastructure remains private.
 """
-__version__ = "0.0.4"
+__version__ = "1.0.0"
 
 from .api.errors import (
     BackendUnavailableError,
